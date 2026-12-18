@@ -1,0 +1,35 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = 'dev.aviatesounds'
+version = '0.1.0'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = '21.1.265'
+}
+
+def aviateJar = providers.gradleProperty('aviateJar').orElse('../create_aviate-0.1.0-beta.jar')
+def aviateMods = fileTree(providers.gradleProperty('aviateModsDir').orElse('libs').get()) {
+    include 'create-1.21.1-*.jar', 'createdieselgenerators-*.jar', 'ponder-neoforge-*.jar',
+        'aeronautics-neoforge-*.jar', 'create-aeronautics-bundled-*.jar'
+}
+def nestedApi = tasks.register('extractCompileJars', Sync) {
+    from({ aviateMods.collect { zipTree(it) } }) {
+        include 'META-INF/jarjar/ponder-neoforge-*.jar', 'META-INF/jarjar/*aeronautics-neoforge-*.jar'
+        eachFile { path = name }
+        includeEmptyDirs = false
+    }
+    into layout.buildDirectory.dir('compile-jars')
+}
+
+dependencies {
+    compileOnly files(aviateJar, aviateMods)
+    compileOnly fileTree(layout.buildDirectory.dir('compile-jars')) {
+        include '*.jar'
+        builtBy nestedApi
+    }
+}

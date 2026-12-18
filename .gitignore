@@ -1,0 +1,8 @@
+.gradle/
+build/
+run/
+libs/
+.DS_Store
+/sound raw/
+
+/src/main/resources/assets/aviate_better_engine_sounds/sounds/

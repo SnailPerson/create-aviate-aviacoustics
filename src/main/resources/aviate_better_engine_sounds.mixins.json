@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8.7",
+  "package": "dev.aviatesounds.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["AircraftEngineSoundMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

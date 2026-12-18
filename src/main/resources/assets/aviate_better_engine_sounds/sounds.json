@@ -1,0 +1,29 @@
+{
+  "v6.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:v6/v6_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  },
+  "v12.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:v12/v12_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  },
+  "v18.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:v18/v18_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  }
+}

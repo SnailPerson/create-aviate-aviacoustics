@@ -1,0 +1,164 @@
+package dev.aviatesounds;
+
+import net.minecraft.client.sounds.AudioStream;
+
+import javax.sound.sampled.AudioFormat;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.function.Supplier;
+
+final class RecordedEngineStream implements AudioStream {
+    record Controls(float speed, boolean active, boolean muffled, int startup, int shutdown, double cutoff) {}
+
+    private static final AudioFormat FORMAT = new AudioFormat(EngineRecordings.RATE, 16, 1, true, false);
+    private static final int CHUNK_FRAMES = EngineRecordings.RATE / 25;
+    private static final float[] BAND_SPEEDS = {0.14f, 0.41f, 0.69f, 1f};
+    private static final float SPEED_FOLLOW = smoothing(0.13);
+    private static final float MIX_FOLLOW = smoothing(0.09);
+    private static final float RELEASE = smoothing(0.20);
+    private static final float SHOT_FOLLOW = smoothing(0.025);
+
+    private final EngineRecordings.Samples samples;
+    private final Supplier<Controls> controls;
+    private final ByteBuffer output = ByteBuffer.allocateDirect(CHUNK_FRAMES * Short.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN);
+    private final float[][] phase = new float[2][EngineRecordings.BAND_COUNT];
+    private final float[] gains = new float[EngineRecordings.BAND_COUNT];
+    private int seenStartup;
+    private int seenShutdown;
+    private int startupFrame = -1;
+    private int shutdownFrame = -1;
+    private int loopDelay;
+    private float[] startupClip;
+    private float[] shutdownClip;
+    private boolean startingClip;
+    private float startupGain;
+    private float shutdownGain;
+    private float rpm;
+    private float muffler;
+    private float loopGain;
+    private float filter;
+    private float filterTarget;
+    private float low1;
+    private float low2;
+
+    RecordedEngineStream(EngineRecordings.Samples samples, Supplier<Controls> controls) {
+        this.samples = samples;
+        this.controls = controls;
+        Controls initial = controls.get();
+        rpm = initial.speed();
+        muffler = initial.muffled() ? 1f : 0f;
+        filter = smoothingAtCutoff(initial.cutoff());
+    }
+
+    @Override
+    public AudioFormat getFormat() {
+        return FORMAT;
+    }
+
+    @Override
+    public ByteBuffer read(int bytes) {
+        Controls state = controls.get();
+        if (state.startup() != seenStartup) {
+            startupClip = samples.start(state.muffled());
+            startupFrame = 0;
+            loopDelay = samples.loopDelayTicks() * EngineRecordings.RATE / 20;
+            startupGain = 0f;
+            startingClip = true;
+            seenStartup = state.startup();
+        }
+        if (state.shutdown() != seenShutdown) {
+            shutdownClip = samples.stop(state.muffled());
+            shutdownFrame = 0;
+            loopDelay = 0;
+            shutdownGain = 0f;
+            startingClip = false;
+            seenShutdown = state.shutdown();
+        }
+
+        filterTarget = smoothingAtCutoff(state.cutoff());
+        int frames = Math.min(CHUNK_FRAMES, bytes / Short.BYTES);
+        output.clear();
+        for (int i = 0; i < frames; i++) {
+            float sample = nextSample(state);
+            short pcm = (short) Math.round(Math.clamp(sample, -1f, 1f) * Short.MAX_VALUE);
+            output.putShort(pcm);
+        }
+        return output.flip();
+    }
+
+    private float nextSample(Controls state) {
+        rpm += (state.speed() - rpm) * SPEED_FOLLOW;
+        muffler += ((state.muffled() ? 1f : 0f) - muffler) * MIX_FOLLOW;
+        filter += (filterTarget - filter) * SPEED_FOLLOW;
+
+        float targetGain = state.active() && loopDelay == 0 ? 1f : 0f;
+        if (loopDelay > 0) {
+            loopDelay--;
+        }
+        loopGain += (targetGain - loopGain) * (targetGain < loopGain ? RELEASE : MIX_FOLLOW);
+
+        updateBandGains();
+        float mix = 0f;
+        for (int band = 0; band < BAND_SPEEDS.length; band++) {
+            float pitch = Math.clamp((0.3f + 0.7f * rpm) / (0.3f + 0.7f * BAND_SPEEDS[band]), 0.7f, 1.45f);
+            float open = loopSample(samples.open()[band], 0, band, pitch);
+            float damped = loopSample(samples.muffled()[band], 1, band, pitch);
+            mix += gains[band] * (open + (damped - open) * muffler);
+        }
+
+        mix *= loopGain * (0.8f + 0.2f * rpm);
+        if (startupFrame >= 0) {
+            startupGain += ((startingClip ? 1f : 0f) - startupGain) * SHOT_FOLLOW;
+            mix += startupClip[startupFrame++] * 0.9f * startupGain;
+            if (startupFrame == startupClip.length) {
+                startupFrame = -1;
+            }
+        }
+        if (shutdownFrame >= 0) {
+            shutdownGain += ((startingClip ? 0f : 1f) - shutdownGain) * SHOT_FOLLOW;
+            mix += shutdownClip[shutdownFrame++] * 0.9f * shutdownGain;
+            if (shutdownFrame == shutdownClip.length) {
+                shutdownFrame = -1;
+            }
+        }
+
+        low1 += filter * (mix - low1);
+        low2 += filter * (low1 - low2);
+        return low2 * 0.85f;
+    }
+
+    private void updateBandGains() {
+        java.util.Arrays.fill(gains, 0f);
+        int band = 0;
+        while (band < BAND_SPEEDS.length - 2 && rpm > BAND_SPEEDS[band + 1]) {
+            band++;
+        }
+        float blend = Math.clamp((rpm - BAND_SPEEDS[band]) / (BAND_SPEEDS[band + 1] - BAND_SPEEDS[band]), 0f, 1f);
+        blend = blend * blend * (3f - 2f * blend);
+        gains[band] = (float) Math.sqrt(1f - blend);
+        gains[band + 1] = (float) Math.sqrt(blend);
+    }
+
+    private float loopSample(float[] clip, int bank, int band, float pitch) {
+        float position = phase[bank][band];
+        int i = (int) position;
+        int next = i + 1 == clip.length ? 0 : i + 1;
+        float sample = clip[i] + (clip[next] - clip[i]) * (position - i);
+        position += pitch;
+        phase[bank][band] = position >= clip.length ? position - clip.length : position;
+        return sample;
+    }
+
+    private static float smoothing(double seconds) {
+        return (float) -Math.expm1(-1.0 / (EngineRecordings.RATE * seconds));
+    }
+
+    private static float smoothingAtCutoff(double hz) {
+        return (float) -Math.expm1(-2.0 * Math.PI * hz / EngineRecordings.RATE);
+    }
+
+    @Override
+    public void close() {
+    }
+}

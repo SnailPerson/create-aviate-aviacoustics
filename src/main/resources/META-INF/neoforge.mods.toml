@@ -1,0 +1,33 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "aviate_better_engine_sounds"
+version = "0.1.0"
+displayName = "Create Aviate - Engine Sounds"
+description = "v6 v12 and v18 sound loops for create aviate"
+
+[[mixins]]
+config = "aviate_better_engine_sounds.mixins.json"
+
+[[dependencies.aviate_better_engine_sounds]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.235,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.aviate_better_engine_sounds]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.aviate_better_engine_sounds]]
+modId = "create_aviate"
+type = "required"
+versionRange = "[0.1.0-beta]"
+ordering = "AFTER"
+side = "CLIENT"

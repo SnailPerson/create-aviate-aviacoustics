@@ -12,18 +12,21 @@ final class RecordedEngineStream implements AudioStream {
 
     private static final AudioFormat FORMAT = new AudioFormat(EngineRecordings.RATE, 16, 1, true, false);
     private static final int CHUNK_FRAMES = EngineRecordings.RATE / 25;
-    private static final float[] BAND_SPEEDS = {0.14f, 0.41f, 0.69f, 1f};
     private static final float SPEED_FOLLOW = smoothing(0.13);
     private static final float MIX_FOLLOW = smoothing(0.09);
     private static final float RELEASE = smoothing(0.20);
     private static final float SHOT_FOLLOW = smoothing(0.025);
+    private static final float OUTPUT_GAIN = 0.85f * 2.5f;
+    private static final float PEAK_KNEE = 0.70f;
+    private static final float PEAK_LIMIT = 0.94f;
 
     private final EngineRecordings.Samples samples;
     private final Supplier<Controls> controls;
     private final ByteBuffer output = ByteBuffer.allocateDirect(CHUNK_FRAMES * Short.BYTES)
             .order(ByteOrder.LITTLE_ENDIAN);
-    private final float[][] phase = new float[2][EngineRecordings.BAND_COUNT];
-    private final float[] gains = new float[EngineRecordings.BAND_COUNT];
+    private final float[] bandSpeeds;
+    private final float[][] phase;
+    private final float[] gains;
     private int seenStartup;
     private int seenShutdown;
     private int startupFrame = -1;
@@ -45,6 +48,9 @@ final class RecordedEngineStream implements AudioStream {
     RecordedEngineStream(EngineRecordings.Samples samples, Supplier<Controls> controls) {
         this.samples = samples;
         this.controls = controls;
+        bandSpeeds = samples.profile().bandSpeeds();
+        phase = new float[2][bandSpeeds.length];
+        gains = new float[bandSpeeds.length];
         Controls initial = controls.get();
         rpm = initial.speed();
         muffler = initial.muffled() ? 1f : 0f;
@@ -62,7 +68,7 @@ final class RecordedEngineStream implements AudioStream {
         if (state.startup() != seenStartup) {
             startupClip = samples.start(state.muffled());
             startupFrame = 0;
-            loopDelay = samples.loopDelayTicks() * EngineRecordings.RATE / 20;
+            loopDelay = samples.profile().loopDelayTicks * EngineRecordings.RATE / 20;
             startupGain = 0f;
             startingClip = true;
             seenStartup = state.startup();
@@ -80,8 +86,8 @@ final class RecordedEngineStream implements AudioStream {
         int frames = Math.min(CHUNK_FRAMES, bytes / Short.BYTES);
         output.clear();
         for (int i = 0; i < frames; i++) {
-            float sample = nextSample(state);
-            short pcm = (short) Math.round(Math.clamp(sample, -1f, 1f) * Short.MAX_VALUE);
+            float sample = limitPeak(nextSample(state) * OUTPUT_GAIN);
+            short pcm = (short) Math.round(sample * Short.MAX_VALUE);
             output.putShort(pcm);
         }
         return output.flip();
@@ -100,10 +106,10 @@ final class RecordedEngineStream implements AudioStream {
 
         updateBandGains();
         float mix = 0f;
-        for (int band = 0; band < BAND_SPEEDS.length; band++) {
-            float pitch = Math.clamp((0.3f + 0.7f * rpm) / (0.3f + 0.7f * BAND_SPEEDS[band]), 0.7f, 1.45f);
+        for (int band = 0; band < bandSpeeds.length; band++) {
+            float pitch = Math.clamp((0.3f + 0.7f * rpm) / (0.3f + 0.7f * bandSpeeds[band]), 0.7f, 1.45f);
             float open = loopSample(samples.open()[band], 0, band, pitch);
-            float damped = loopSample(samples.muffled()[band], 1, band, pitch);
+            float damped = samples.profile().muffledLoops ? loopSample(samples.muffled()[band], 1, band, pitch) : open;
             mix += gains[band] * (open + (damped - open) * muffler);
         }
 
@@ -125,16 +131,26 @@ final class RecordedEngineStream implements AudioStream {
 
         low1 += filter * (mix - low1);
         low2 += filter * (low1 - low2);
-        return low2 * 0.85f;
+        return low2;
+    }
+
+    private static float limitPeak(float sample) {
+        float excess = Math.abs(sample) - PEAK_KNEE;
+        if (excess <= 0f) {
+            return sample;
+        }
+        // keep the loud bits from clipping when loops and shots pile up
+        float headroom = PEAK_LIMIT - PEAK_KNEE;
+        return Math.copySign(PEAK_KNEE + excess * headroom / (excess + headroom), sample);
     }
 
     private void updateBandGains() {
         java.util.Arrays.fill(gains, 0f);
         int band = 0;
-        while (band < BAND_SPEEDS.length - 2 && rpm > BAND_SPEEDS[band + 1]) {
+        while (band < bandSpeeds.length - 2 && rpm > bandSpeeds[band + 1]) {
             band++;
         }
-        float blend = Math.clamp((rpm - BAND_SPEEDS[band]) / (BAND_SPEEDS[band + 1] - BAND_SPEEDS[band]), 0f, 1f);
+        float blend = Math.clamp((rpm - bandSpeeds[band]) / (bandSpeeds[band + 1] - bandSpeeds[band]), 0f, 1f);
         blend = blend * blend * (3f - 2f * blend);
         gains[band] = (float) Math.sqrt(1f - blend);
         gains[band + 1] = (float) Math.sqrt(blend);

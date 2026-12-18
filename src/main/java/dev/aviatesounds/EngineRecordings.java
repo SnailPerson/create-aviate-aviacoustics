@@ -1,5 +1,7 @@
 package dev.aviatesounds;
 
+import com.cappe.aviate.content.AircraftEngineBlockEntity;
+import com.cappe.aviate.content.AircraftEngineFamily;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import net.minecraft.client.sounds.JOrbisAudioStream;
@@ -9,15 +11,14 @@ import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.EnumMap;
 import java.util.Map;
 
-final class EngineRecordings extends SimplePreparableReloadListener<Map<Integer, EngineRecordings.Samples>> {
+final class EngineRecordings extends SimplePreparableReloadListener<Map<EngineSoundProfile, EngineRecordings.Samples>> {
     static final int RATE = 44100;
-    static final int BAND_COUNT = 4;
-    private static volatile Map<Integer, Samples> loaded = Map.of();
+    private static volatile Map<EngineSoundProfile, Samples> loaded = Map.of();
 
-    record Samples(int cylinders, float[][] open, float[][] muffled, float[] start, float[] stop,
+    record Samples(EngineSoundProfile profile, float[][] open, float[][] muffled, float[] start, float[] stop,
                    float[] muffledStart, float[] muffledStop) {
         float[] start(boolean withMuffler) {
             return withMuffler ? muffledStart : start;
@@ -26,57 +27,53 @@ final class EngineRecordings extends SimplePreparableReloadListener<Map<Integer,
         float[] stop(boolean withMuffler) {
             return withMuffler ? muffledStop : stop;
         }
-
-        int loopDelayTicks() {
-            return switch (cylinders) {
-                case 6 -> 40;
-                case 18 -> 30;
-                default -> 36;
-            };
-        }
     }
 
-    static Samples forCylinders(int cylinders) {
-        return loaded.get(cylinders);
+    static Samples forEngine(AircraftEngineBlockEntity engine) {
+        var family = engine.family();
+        var profile = EngineSoundProfile.select(family, engine.totalCylinders(),
+                family == AircraftEngineFamily.LARGE_RADIAL ? engine.rows() : 1);
+        return profile == null ? null : loaded.get(profile);
     }
 
     @Override
-    protected Map<Integer, Samples> prepare(ResourceManager resources, ProfilerFiller profiler) {
-        Map<Integer, Samples> recordings = new HashMap<>();
-        for (int cylinders : new int[]{6, 12, 18}) {
+    protected Map<EngineSoundProfile, Samples> prepare(ResourceManager resources, ProfilerFiller profiler) {
+        Map<EngineSoundProfile, Samples> recordings = new EnumMap<>(EngineSoundProfile.class);
+        for (var profile : EngineSoundProfile.values()) {
             try {
-                recordings.put(cylinders, load(resources, cylinders));
+                recordings.put(profile, load(resources, profile));
             } catch (IOException | RuntimeException e) {
-                LogUtils.getLogger().warn("couldnt load the v{} recordings using aviate sounds", cylinders, e);
+                LogUtils.getLogger().warn("couldnt load the {} recordings using aviate sounds", profile.id, e);
             }
         }
         return Map.copyOf(recordings);
     }
 
-    private static Samples load(ResourceManager resources, int cylinders) throws IOException {
-        String engine = "v" + cylinders;
-        float[][] open = new float[BAND_COUNT][];
-        float[][] muffled = new float[BAND_COUNT][];
-        for (int band = 0; band < BAND_COUNT; band++) {
-            String name = "0" + (band + 1);
-            open[band] = decode(resources, engine, name);
-            muffled[band] = decode(resources, engine, name + "_muffler");
+    private static Samples load(ResourceManager resources, EngineSoundProfile profile) throws IOException {
+        float[][] open = new float[profile.bandSpeeds().length][];
+        float[][] muffled = profile.muffledLoops ? new float[open.length][] : open;
+        for (int band = 0; band < open.length; band++) {
+            String name = profile.loopName(band);
+            open[band] = decode(resources, profile, name);
+            if (profile.muffledLoops) {
+                muffled[band] = decode(resources, profile, name + "_muffler");
+            }
         }
-        float[] start = decode(resources, engine, "start");
-        float[] stop = decode(resources, engine, "stop");
-        float[] muffledStart = cylinders == 6 ? start : decode(resources, engine, "start_muffler");
-        float[] muffledStop = cylinders == 6 ? stop : decode(resources, engine, "stop_muffler");
-        return new Samples(cylinders, open, muffled, start, stop, muffledStart, muffledStop);
+        float[] start = decode(resources, profile, profile.id + "_start");
+        float[] stop = decode(resources, profile, profile.id + "_stop");
+        float[] muffledStart = profile.muffledShots ? decode(resources, profile, profile.id + "_start_muffler") : start;
+        float[] muffledStop = profile.muffledShots ? decode(resources, profile, profile.id + "_stop_muffler") : stop;
+        return new Samples(profile, open, muffled, start, stop, muffledStart, muffledStop);
     }
 
     @Override
-    protected void apply(Map<Integer, Samples> recordings, ResourceManager resources, ProfilerFiller profiler) {
+    protected void apply(Map<EngineSoundProfile, Samples> recordings, ResourceManager resources, ProfilerFiller profiler) {
         loaded = recordings;
     }
 
-    private static float[] decode(ResourceManager resources, String engine, String name) throws IOException {
+    private static float[] decode(ResourceManager resources, EngineSoundProfile profile, String name) throws IOException {
         var path = ResourceLocation.fromNamespaceAndPath(EngineSoundsAddon.ID,
-                "sounds/" + engine + "/" + engine + "_" + name + ".ogg");
+                "sounds/" + profile.id + "/" + name + ".ogg");
         try (var input = resources.open(path); var ogg = new JOrbisAudioStream(input)) {
             var format = ogg.getFormat();
             if (format.getChannels() != 1 || format.getSampleRate() != RATE) {

@@ -1,7 +1,6 @@
 package dev.aviatesounds;
 
 import com.cappe.aviate.content.AircraftEngineBlockEntity;
-import com.cappe.aviate.content.AircraftEngineFamily;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
@@ -17,7 +16,7 @@ import java.lang.ref.WeakReference;
 import java.util.concurrent.CompletableFuture;
 
 final class RecordedEngineSound extends AbstractTickableSoundInstance {
-    // Aviate air path cutoff points for the audible range of this sound
+    // farther away cuts more of the high end like aviate does
     private static final double[] FILTER_DISTANCES = {7.5, 25.64, 91.46, 309.28};
     private static final double[] FILTER_CUTOFFS = {16000, 8000, 4000, 2000};
 
@@ -35,7 +34,7 @@ final class RecordedEngineSound extends AbstractTickableSoundInstance {
 
     RecordedEngineSound(AircraftEngineBlockEntity engine, EngineRecordings.Samples samples, long now) {
         super(SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(EngineSoundsAddon.ID,
-                "v" + samples.cylinders() + ".run")), SoundSource.BLOCKS, SoundInstance.createUnseededRandom());
+                samples.profile().id + ".run")), SoundSource.BLOCKS, SoundInstance.createUnseededRandom());
         this.engine = new WeakReference<>(engine);
         this.samples = samples;
         this.lastTick = now;
@@ -48,8 +47,7 @@ final class RecordedEngineSound extends AbstractTickableSoundInstance {
         var block = engine.get();
         var client = Minecraft.getInstance();
         if (block == null || block.isRemoved() || block.getLevel() == null
-                || block.getLevel() != client.level || block.family() != AircraftEngineFamily.V_BANK
-                || block.totalCylinders() != samples.cylinders()) {
+                || block.getLevel() != client.level || EngineRecordings.forEngine(block) != samples) {
             stop();
             return;
         }

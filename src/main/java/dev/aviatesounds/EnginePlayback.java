@@ -2,7 +2,6 @@ package dev.aviatesounds;
 
 import art.hatchette.hatchesynth.mc.EngineSounds;
 import com.cappe.aviate.content.AircraftEngineBlockEntity;
-import com.cappe.aviate.content.AircraftEngineFamily;
 import net.minecraft.client.Minecraft;
 
 import java.util.Map;
@@ -16,8 +15,7 @@ public final class EnginePlayback {
     private EnginePlayback() {}
 
     public static boolean tick(AircraftEngineBlockEntity engine) {
-        var samples = engine.family() == AircraftEngineFamily.V_BANK
-                ? EngineRecordings.forCylinders(engine.totalCylinders()) : null;
+        var samples = EngineRecordings.forEngine(engine);
         if (samples == null) {
             var retired = playing.remove(engine);
             if (retired != null) {

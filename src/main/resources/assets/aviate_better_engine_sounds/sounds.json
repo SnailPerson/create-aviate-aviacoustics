@@ -25,5 +25,41 @@
         "attenuation_distance": 112
       }
     ]
+  },
+  "radial_l5.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:radial_l5/radial_l5_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  },
+  "radial_l9.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:radial_l9/radial_l9_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  },
+  "radial_l2x7.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:radial_l2x7/radial_l2x7_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
+  },
+  "radial_l2x9.run": {
+    "sounds": [
+      {
+        "name": "aviate_better_engine_sounds:radial_l2x9/radial_l2x9_01",
+        "stream": true,
+        "attenuation_distance": 112
+      }
+    ]
   }
 }

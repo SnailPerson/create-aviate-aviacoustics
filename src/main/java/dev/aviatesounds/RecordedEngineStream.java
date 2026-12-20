@@ -11,7 +11,8 @@ final class RecordedEngineStream implements AudioStream {
     record Controls(float speed, boolean active, boolean muffled, int startup, int shutdown, double cutoff) {}
 
     private static final AudioFormat FORMAT = new AudioFormat(EngineRecordings.RATE, 16, 1, true, false);
-    private static final int CHUNK_FRAMES = EngineRecordings.RATE / 25;
+    // four chunks give the sound thread room to survive a short freeze
+    private static final int CHUNK_FRAMES = EngineRecordings.RATE / 10;
     private static final float SPEED_FOLLOW = smoothing(0.13);
     private static final float MIX_FOLLOW = smoothing(0.09);
     private static final float RELEASE = smoothing(0.20);
@@ -122,7 +123,7 @@ final class RecordedEngineStream implements AudioStream {
             }
         }
         if (shutdownFrame >= 0) {
-            shutdownGain += ((startingClip ? 0f : 1f) - shutdownGain) * SHOT_FOLLOW;
+            shutdownGain += ((state.active() ? 0f : 1f) - shutdownGain) * SHOT_FOLLOW;
             mix += shutdownClip[shutdownFrame++] * 0.9f * shutdownGain;
             if (shutdownFrame == shutdownClip.length) {
                 shutdownFrame = -1;

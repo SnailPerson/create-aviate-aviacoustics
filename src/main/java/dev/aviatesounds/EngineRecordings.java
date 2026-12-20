@@ -14,9 +14,11 @@ import java.io.IOException;
 import java.util.EnumMap;
 import java.util.Map;
 
-final class EngineRecordings extends SimplePreparableReloadListener<Map<EngineSoundProfile, EngineRecordings.Samples>> {
+final class EngineRecordings extends SimplePreparableReloadListener<EngineRecordings.Assets> {
     static final int RATE = 44100;
-    private static volatile Map<EngineSoundProfile, Samples> loaded = Map.of();
+    private static volatile Assets loaded = new Assets(Map.of(), false);
+
+    record Assets(Map<EngineSoundProfile, Samples> engines, boolean coolingLoop) {}
 
     record Samples(EngineSoundProfile profile, float[][] open, float[][] muffled, float[] start, float[] stop,
                    float[] muffledStart, float[] muffledStop) {
@@ -33,11 +35,15 @@ final class EngineRecordings extends SimplePreparableReloadListener<Map<EngineSo
         var family = engine.family();
         var profile = EngineSoundProfile.select(family, engine.totalCylinders(),
                 family == AircraftEngineFamily.LARGE_RADIAL ? engine.rows() : 1);
-        return profile == null ? null : loaded.get(profile);
+        return profile == null ? null : loaded.engines().get(profile);
+    }
+
+    static boolean hasCoolingLoop() {
+        return loaded.coolingLoop();
     }
 
     @Override
-    protected Map<EngineSoundProfile, Samples> prepare(ResourceManager resources, ProfilerFiller profiler) {
+    protected Assets prepare(ResourceManager resources, ProfilerFiller profiler) {
         Map<EngineSoundProfile, Samples> recordings = new EnumMap<>(EngineSoundProfile.class);
         for (var profile : EngineSoundProfile.values()) {
             try {
@@ -46,7 +52,7 @@ final class EngineRecordings extends SimplePreparableReloadListener<Map<EngineSo
                 LogUtils.getLogger().warn("couldnt load the {} recordings using aviate sounds", profile.id, e);
             }
         }
-        return Map.copyOf(recordings);
+        return new Assets(Map.copyOf(recordings), resources.getResource(CoolingPlayback.RECORDING).isPresent());
     }
 
     private static Samples load(ResourceManager resources, EngineSoundProfile profile) throws IOException {
@@ -67,7 +73,7 @@ final class EngineRecordings extends SimplePreparableReloadListener<Map<EngineSo
     }
 
     @Override
-    protected void apply(Map<EngineSoundProfile, Samples> recordings, ResourceManager resources, ProfilerFiller profiler) {
+    protected void apply(Assets recordings, ResourceManager resources, ProfilerFiller profiler) {
         loaded = recordings;
     }
 

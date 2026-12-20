@@ -3,6 +3,6 @@
   "minVersion": "0.8.7",
   "package": "dev.aviatesounds.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["AircraftEngineSoundMixin"],
+  "client": ["AircraftEngineSoundMixin", "EngineSoundsMixin", "SynthCoolingMixin"],
   "injectors": { "defaultRequire": 1 }
 }

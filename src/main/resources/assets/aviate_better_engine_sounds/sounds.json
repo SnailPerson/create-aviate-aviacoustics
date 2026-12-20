@@ -1,4 +1,7 @@
 {
+  "engine.cooling": {
+    "sounds": ["aviate_better_engine_sounds:engine_general/engine_cooling"]
+  },
   "v6.run": {
     "sounds": [
       {

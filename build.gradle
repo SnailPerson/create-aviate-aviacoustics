@@ -33,3 +33,7 @@ dependencies {
         builtBy nestedApi
     }
 }
+
+tasks.named('processResources') {
+    exclude 'assets/aviate_better_engine_sounds/sounds/**'
+}

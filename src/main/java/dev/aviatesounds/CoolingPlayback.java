@@ -15,8 +15,8 @@ import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
 public final class CoolingPlayback {
-    static final ResourceLocation RECORDING = ResourceLocation.fromNamespaceAndPath(EngineSoundsAddon.ID,
-            "sounds/engine_general/engine_cooling.ogg");
+    static final ResourceLocation RECORDING = ResourceLocation.fromNamespaceAndPath(EngineRecordings.SOUND_LIBRARY,
+            "sounds/engine_general/engine_cooling_positional.ogg");
     private static final SoundEvent SOUND = SoundEvent.createVariableRangeEvent(
             ResourceLocation.fromNamespaceAndPath(EngineSoundsAddon.ID, "engine.cooling"));
     private static final double MAX_RANGE = 40;

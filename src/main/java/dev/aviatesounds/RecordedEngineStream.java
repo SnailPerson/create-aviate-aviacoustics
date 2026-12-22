@@ -18,6 +18,7 @@ final class RecordedEngineStream implements AudioStream {
     private static final float RELEASE = smoothing(0.20);
     private static final float SHOT_FOLLOW = smoothing(0.025);
     private static final float OUTPUT_GAIN = 0.85f * 2.5f;
+    private static final float RADIAL_OVERLAY_GAIN = 0.35f;
     private static final float PEAK_KNEE = 0.70f;
     private static final float PEAK_LIMIT = 0.94f;
 
@@ -25,9 +26,8 @@ final class RecordedEngineStream implements AudioStream {
     private final Supplier<Controls> controls;
     private final ByteBuffer output = ByteBuffer.allocateDirect(CHUNK_FRAMES * Short.BYTES)
             .order(ByteOrder.LITTLE_ENDIAN);
-    private final float[] bandSpeeds;
-    private final float[][] phase;
-    private final float[] gains;
+    private final LoopLayer base;
+    private final LoopLayer overlay;
     private int seenStartup;
     private int seenShutdown;
     private int startupFrame = -1;
@@ -49,9 +49,8 @@ final class RecordedEngineStream implements AudioStream {
     RecordedEngineStream(EngineRecordings.Samples samples, Supplier<Controls> controls) {
         this.samples = samples;
         this.controls = controls;
-        bandSpeeds = samples.profile().bandSpeeds();
-        phase = new float[2][bandSpeeds.length];
-        gains = new float[bandSpeeds.length];
+        base = new LoopLayer(samples);
+        overlay = samples.overlay() == null ? null : new LoopLayer(samples.overlay());
         Controls initial = controls.get();
         rpm = initial.speed();
         muffler = initial.muffled() ? 1f : 0f;
@@ -76,7 +75,7 @@ final class RecordedEngineStream implements AudioStream {
         }
         if (state.shutdown() != seenShutdown) {
             shutdownClip = samples.stop(state.muffled());
-            shutdownFrame = 0;
+            shutdownFrame = shutdownClip.length == 0 ? -1 : 0;
             loopDelay = 0;
             shutdownGain = 0f;
             startingClip = false;
@@ -105,13 +104,9 @@ final class RecordedEngineStream implements AudioStream {
         }
         loopGain += (targetGain - loopGain) * (targetGain < loopGain ? RELEASE : MIX_FOLLOW);
 
-        updateBandGains();
-        float mix = 0f;
-        for (int band = 0; band < bandSpeeds.length; band++) {
-            float pitch = Math.clamp((0.3f + 0.7f * rpm) / (0.3f + 0.7f * bandSpeeds[band]), 0.7f, 1.45f);
-            float open = loopSample(samples.open()[band], 0, band, pitch);
-            float damped = samples.profile().muffledLoops ? loopSample(samples.muffled()[band], 1, band, pitch) : open;
-            mix += gains[band] * (open + (damped - open) * muffler);
+        float mix = base.nextSample(rpm, muffler);
+        if (overlay != null) {
+            mix += overlay.nextSample(rpm, muffler) * RADIAL_OVERLAY_GAIN;
         }
 
         mix *= loopGain * (0.8f + 0.2f * rpm);
@@ -145,26 +140,54 @@ final class RecordedEngineStream implements AudioStream {
         return Math.copySign(PEAK_KNEE + excess * headroom / (excess + headroom), sample);
     }
 
-    private void updateBandGains() {
-        java.util.Arrays.fill(gains, 0f);
-        int band = 0;
-        while (band < bandSpeeds.length - 2 && rpm > bandSpeeds[band + 1]) {
-            band++;
-        }
-        float blend = Math.clamp((rpm - bandSpeeds[band]) / (bandSpeeds[band + 1] - bandSpeeds[band]), 0f, 1f);
-        blend = blend * blend * (3f - 2f * blend);
-        gains[band] = (float) Math.sqrt(1f - blend);
-        gains[band + 1] = (float) Math.sqrt(blend);
-    }
+    // each layer follows rpm with its own bands and loop lengths
+    private static final class LoopLayer {
+        private final EngineRecordings.Samples samples;
+        private final float[] bandSpeeds;
+        private final float[][] phase;
+        private final float[] gains;
 
-    private float loopSample(float[] clip, int bank, int band, float pitch) {
-        float position = phase[bank][band];
-        int i = (int) position;
-        int next = i + 1 == clip.length ? 0 : i + 1;
-        float sample = clip[i] + (clip[next] - clip[i]) * (position - i);
-        position += pitch;
-        phase[bank][band] = position >= clip.length ? position - clip.length : position;
-        return sample;
+        LoopLayer(EngineRecordings.Samples samples) {
+            this.samples = samples;
+            bandSpeeds = samples.profile().bandSpeeds();
+            phase = new float[samples.profile().muffledLoops ? 2 : 1][bandSpeeds.length];
+            gains = new float[bandSpeeds.length];
+        }
+
+        float nextSample(float rpm, float muffler) {
+            updateBandGains(rpm);
+            float mix = 0f;
+            for (int band = 0; band < bandSpeeds.length; band++) {
+                float pitch = Math.clamp((0.3f + 0.7f * rpm) / (0.3f + 0.7f * bandSpeeds[band]), 0.7f, 1.45f);
+                float open = loopSample(samples.open()[band], 0, band, pitch);
+                float damped = samples.profile().muffledLoops
+                        ? loopSample(samples.muffled()[band], 1, band, pitch) : open;
+                mix += gains[band] * (open + (damped - open) * muffler);
+            }
+            return mix;
+        }
+
+        private void updateBandGains(float rpm) {
+            java.util.Arrays.fill(gains, 0f);
+            int band = 0;
+            while (band < bandSpeeds.length - 2 && rpm > bandSpeeds[band + 1]) {
+                band++;
+            }
+            float blend = Math.clamp((rpm - bandSpeeds[band]) / (bandSpeeds[band + 1] - bandSpeeds[band]), 0f, 1f);
+            blend = blend * blend * (3f - 2f * blend);
+            gains[band] = (float) Math.sqrt(1f - blend);
+            gains[band + 1] = (float) Math.sqrt(blend);
+        }
+
+        private float loopSample(float[] clip, int bank, int band, float pitch) {
+            float position = phase[bank][band];
+            int i = (int) position;
+            int next = i + 1 == clip.length ? 0 : i + 1;
+            float sample = clip[i] + (clip[next] - clip[i]) * (position - i);
+            position += pitch;
+            phase[bank][band] = position >= clip.length ? position - clip.length : position;
+            return sample;
+        }
     }
 
     private static float smoothing(double seconds) {
